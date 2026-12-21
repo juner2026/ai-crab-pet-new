@@ -33,8 +33,8 @@ replace_once('channel();startForeground(7,notification());show();', '''channel()
   if(root!=null){startDualBridge();return START_STICKY;}
   show();
   startDualBridge();''')
-replace_once('monitor.start();', '// Offline beta: do not start environment monitoring.')
-replace_once('h.postDelayed(watcher,4000);', '// Offline beta: do not start screenshot watcher.')
+replace_once('monitor.start();', '/* Offline beta: environment monitor disabled. */;')
+replace_once('h.postDelayed(watcher,4000);', '/* Offline beta: screenshot watcher disabled. */;')
 replace_once('ws.setAllowUniversalAccessFromFileURLs(true);','ws.setAllowUniversalAccessFromFileURLs(false);ws.setBlockNetworkLoads(true);')
 replace_once('ws.setAllowFileAccessFromFileURLs(true);','ws.setAllowFileAccessFromFileURLs(false);')
 replace_once('ws.setAllowContentAccess(true);','ws.setAllowContentAccess(false);')
