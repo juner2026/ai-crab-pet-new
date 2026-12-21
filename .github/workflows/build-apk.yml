@@ -52,6 +52,7 @@ jobs:
           "$AAPT" dump badging "$APK" > /tmp/dual-badging.txt
           "$AAPT" dump permissions "$APK" > /tmp/dual-permissions.txt
           grep -Fq "package: name='com.juner2026.crabpet.dual'" /tmp/dual-badging.txt
+          grep -Fq "versionName='2.0-beta02'" /tmp/dual-badging.txt
           if grep -Eq "android.permission.(INTERNET|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|PACKAGE_USAGE_STATS)" /tmp/dual-permissions.txt; then
             echo "::error::检测到不必要的权限"
             exit 1
@@ -61,13 +62,24 @@ jobs:
             grep -Fxq "assets/astra_view/$item" /tmp/dual-assets.txt
           done
           grep -q "^assets/clawd_view/.*html$" /tmp/dual-assets.txt
-          echo "双桌宠资源及离线权限检查通过"
+          python3 - <<'PY'
+          import json, zipfile
+          with zipfile.ZipFile("app/build/outputs/apk/debug/app-debug.apk") as apk:
+              data = json.loads(apk.read("assets/astra_view/dialogues.json").decode("utf-8"))
+          keys = "startup tap spin drag idle happy walk sleep cool morning noon afternoon evening night".split()
+          for key in keys:
+              values = data.get(key)
+              if not isinstance(values, list) or not values or not all(isinstance(v, str) and v.strip() for v in values):
+                  raise SystemExit("Invalid dialogue category: " + key)
+          print("Validated dialogue lines:", sum(len(data[k]) for k in keys))
+          PY
+          echo "双桌宠资源、台词库及离线权限检查通过"
       - name: 上传双桌宠安装包
         id: upload
         uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/feature/astra-dual-pet'
         with:
-          name: Astra-Clawd-DualPet-Beta01
+          name: Astra-Clawd-DualPet-Beta02
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
@@ -91,7 +103,7 @@ jobs:
             esac
           }
           {
-            echo "## 星星与小螃蟹 · 构建诊断"
+            echo "## 星星与小螃蟹 · Beta 02 构建诊断"
             report "拉取源码" "${{ steps.checkout.outcome }}"
             report "Android 环境检查" "${{ steps.sdk.outcome }}"
             report "Gradle 配置" "${{ steps.gradle.outcome }}"
