@@ -3,24 +3,65 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: "17"
       - uses: android-actions/setup-android@v3
       - name: Install SDK
         run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.7
+          gradle-version: "8.7"
+      - name: Integrate dual companions
+        if: github.ref == 'refs/heads/feature/astra-dual-pet'
+        run: |
+          set -euo pipefail
+          python3 tools/integrate_dual.py
+          git diff --check
+          grep -Fq "startDualBridge();" app/src/main/java/com/juner2026/crabpet/PetService.java
+          grep -Fq "stopDualBridge();" app/src/main/java/com/juner2026/crabpet/PetService.java
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Verify offline beta package
+        if: github.ref == 'refs/heads/feature/astra-dual-pet'
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging "$APK" > /tmp/dual-badging.txt
+          "$AAPT" dump permissions "$APK" > /tmp/dual-permissions.txt
+          grep -Fq "package: name='com.juner2026.crabpet.dual'" /tmp/dual-badging.txt
+          if grep -Fq "android.permission.INTERNET" /tmp/dual-permissions.txt; then
+            echo "Unexpected network permission"
+            exit 1
+          fi
+          unzip -Z1 "$APK" > /tmp/dual-assets.txt
+          for item in index.html base.css walk.css actions.css astra.js dialogues.json; do
+            grep -Fxq "assets/astra_view/$item" /tmp/dual-assets.txt
+          done
+          grep -q "^assets/clawd_view/.*html$" /tmp/dual-assets.txt
+          echo "Offline beta package and bundled assets verified"
       - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/astra-dual-pet'
+        with:
+          name: Astra-Clawd-DualPet-Beta01
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/feature/astra-dual-pet'
         with:
           name: ai-crab-pet-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
