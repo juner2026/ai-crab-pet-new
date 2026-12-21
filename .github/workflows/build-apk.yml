@@ -7,23 +7,31 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - name: 拉取项目源码
+        id: checkout
+        uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-      - uses: android-actions/setup-android@v3
-      - name: Install SDK
-        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-      - uses: gradle/actions/setup-gradle@v4
+      - name: 检查预装 Java 和 Android SDK
+        id: sdk
+        run: |
+          set -euo pipefail
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_17_X64/bin" >> "$GITHUB_PATH"
+          "$JAVA_HOME_17_X64/bin/java" -version
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar" || { echo "::error::缺少 Android SDK 35"; exit 1; }
+          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt" || { echo "::error::缺少 Android Build Tools 35.0.0"; exit 1; }
+          echo "Android SDK 35 环境检查通过"
+      - name: 配置 Gradle 8.7
+        id: gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
-      - name: Integrate dual companions
+      - name: 接入双桌宠服务
+        id: integrate
         if: github.ref == 'refs/heads/feature/astra-dual-pet'
         run: |
           set -euo pipefail
@@ -31,9 +39,11 @@ jobs:
           git diff --check
           grep -Fq "startDualBridge();" app/src/main/java/com/juner2026/crabpet/PetService.java
           grep -Fq "stopDualBridge();" app/src/main/java/com/juner2026/crabpet/PetService.java
-      - name: Build debug APK
+      - name: 编译 APK 安装包
+        id: compile
         run: gradle assembleDebug --no-daemon --stacktrace
-      - name: Verify offline beta package
+      - name: 检查离线权限与动画资源
+        id: verify
         if: github.ref == 'refs/heads/feature/astra-dual-pet'
         run: |
           set -euo pipefail
@@ -42,8 +52,8 @@ jobs:
           "$AAPT" dump badging "$APK" > /tmp/dual-badging.txt
           "$AAPT" dump permissions "$APK" > /tmp/dual-permissions.txt
           grep -Fq "package: name='com.juner2026.crabpet.dual'" /tmp/dual-badging.txt
-          if grep -Fq "android.permission.INTERNET" /tmp/dual-permissions.txt; then
-            echo "Unexpected network permission"
+          if grep -Eq "android.permission.(INTERNET|READ_MEDIA_IMAGES|READ_EXTERNAL_STORAGE|PACKAGE_USAGE_STATS)" /tmp/dual-permissions.txt; then
+            echo "::error::检测到不必要的权限"
             exit 1
           fi
           unzip -Z1 "$APK" > /tmp/dual-assets.txt
@@ -51,17 +61,43 @@ jobs:
             grep -Fxq "assets/astra_view/$item" /tmp/dual-assets.txt
           done
           grep -q "^assets/clawd_view/.*html$" /tmp/dual-assets.txt
-          echo "Offline beta package and bundled assets verified"
-      - uses: actions/upload-artifact@v4
+          echo "双桌宠资源及离线权限检查通过"
+      - name: 上传双桌宠安装包
+        id: upload
+        uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/feature/astra-dual-pet'
         with:
           name: Astra-Clawd-DualPet-Beta01
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v4
+      - name: 上传原版安装包
+        id: original
+        uses: actions/upload-artifact@v4
         if: github.ref != 'refs/heads/feature/astra-dual-pet'
         with:
           name: ai-crab-pet-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+      - name: 中文构建诊断报告
+        if: always()
+        run: |
+          report() {
+            case "$2" in
+              success) echo "- ✅ $1：成功" ;;
+              failure) echo "- ❌ $1：失败，请展开此步骤查看错误" ;;
+              cancelled) echo "- ⛔ $1：已取消" ;;
+              *) echo "- ⏭ $1：未执行" ;;
+            esac
+          }
+          {
+            echo "## 星星与小螃蟹 · 构建诊断"
+            report "拉取源码" "${{ steps.checkout.outcome }}"
+            report "Android 环境检查" "${{ steps.sdk.outcome }}"
+            report "Gradle 配置" "${{ steps.gradle.outcome }}"
+            report "双桌宠代码接入" "${{ steps.integrate.outcome }}"
+            report "APK 编译" "${{ steps.compile.outcome }}"
+            report "离线权限和资源检查" "${{ steps.verify.outcome }}"
+            report "双桌宠安装包上传" "${{ steps.upload.outcome }}"
+            report "原版安装包上传" "${{ steps.original.outcome }}"
+          } >> "$GITHUB_STEP_SUMMARY"
